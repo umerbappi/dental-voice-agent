@@ -208,6 +208,8 @@ ASSISTANT_CONFIG = {
     },
     "firstMessage": FIRST_MESSAGE,
     "serverUrl": WEBHOOK_URL,
+    "responseDelaySeconds": 1.5,
+    "backchannelingEnabled": False,
 }
 
 

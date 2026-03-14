@@ -1,5 +1,6 @@
 import datetime
 import logging
+from zoneinfo import ZoneInfo
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
@@ -23,6 +24,7 @@ BUSINESS_HOURS = {
 
 SLOT_DURATION_MINUTES = 30
 TIMEZONE = "America/Chicago"
+TZ = ZoneInfo(TIMEZONE)
 
 
 def _get_calendar_service():
@@ -68,13 +70,14 @@ def get_available_slots(date_str: str, dentist: str | None = None) -> dict:
     settings = get_settings()
     try:
         service = _get_calendar_service()
-        time_min = datetime.datetime(date.year, date.month, date.day, 0, 0).isoformat() + "Z"
-        time_max = datetime.datetime(date.year, date.month, date.day, 23, 59, 59).isoformat() + "Z"
+        # Use timezone-aware bounds so Google returns events in the correct day
+        day_start = datetime.datetime(date.year, date.month, date.day, 0, 0, tzinfo=TZ)
+        day_end = datetime.datetime(date.year, date.month, date.day, 23, 59, 59, tzinfo=TZ)
 
         events_result = service.events().list(
             calendarId=settings.google_calendar_id,
-            timeMin=time_min,
-            timeMax=time_max,
+            timeMin=day_start.isoformat(),
+            timeMax=day_end.isoformat(),
             singleEvents=True,
             orderBy="startTime",
             timeZone=TIMEZONE,
@@ -84,14 +87,14 @@ def get_available_slots(date_str: str, dentist: str | None = None) -> dict:
         logger.error("Failed to query Google Calendar: %s", e)
         return {"available": False, "message": f"Error checking calendar: {e}", "slots": []}
 
-    # Find busy times
+    # Find busy times — convert everything to clinic-local naive datetimes
     busy_ranges = []
     for event in events:
         start = event["start"].get("dateTime", event["start"].get("date"))
         end = event["end"].get("dateTime", event["end"].get("date"))
         try:
-            busy_start = datetime.datetime.fromisoformat(start.replace("Z", "+00:00")).replace(tzinfo=None)
-            busy_end = datetime.datetime.fromisoformat(end.replace("Z", "+00:00")).replace(tzinfo=None)
+            busy_start = datetime.datetime.fromisoformat(start).astimezone(TZ).replace(tzinfo=None)
+            busy_end = datetime.datetime.fromisoformat(end).astimezone(TZ).replace(tzinfo=None)
             busy_ranges.append((busy_start, busy_end))
         except Exception:
             continue
@@ -224,7 +227,7 @@ def check_appointment(patient_name: str | None = None, patient_phone: str | None
     settings = get_settings()
     try:
         service = _get_calendar_service()
-        now = datetime.datetime.utcnow().isoformat() + "Z"
+        now = datetime.datetime.now(TZ).isoformat()
 
         events_result = service.events().list(
             calendarId=settings.google_calendar_id,
@@ -247,7 +250,7 @@ def check_appointment(patient_name: str | None = None, patient_phone: str | None
         if search_term in summary or search_term in description:
             start = event["start"].get("dateTime", event["start"].get("date"))
             try:
-                dt = datetime.datetime.fromisoformat(start.replace("Z", "+00:00"))
+                dt = datetime.datetime.fromisoformat(start).astimezone(TZ)
                 matching.append({
                     "date": dt.strftime("%A, %B %d, %Y"),
                     "time": dt.strftime("%I:%M %p"),
