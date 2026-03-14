@@ -242,12 +242,15 @@ def check_appointment(patient_name: str | None = None, patient_phone: str | None
         logger.error("Failed to check appointments: %s", e)
         return {"found": False, "message": f"Error checking appointments: {e}"}
 
-    search_term = (patient_name or patient_phone or "").lower()
+    search_terms = []
+    if patient_name:
+        search_terms.append(patient_name.lower())
+    if patient_phone:
+        search_terms.append(patient_phone.lower())
     matching = []
     for event in events:
-        summary = event.get("summary", "").lower()
-        description = event.get("description", "").lower()
-        if search_term in summary or search_term in description:
+        text = (event.get("summary", "") + " " + event.get("description", "")).lower()
+        if any(term in text for term in search_terms):
             start = event["start"].get("dateTime", event["start"].get("date"))
             try:
                 dt = datetime.datetime.fromisoformat(start).astimezone(TZ)
@@ -268,3 +271,140 @@ def check_appointment(patient_name: str | None = None, patient_phone: str | None
         "message": f"Found {len(matching)} upcoming appointment(s):\n" + "\n".join(appt_lines),
         "appointments": matching,
     }
+
+
+def _find_patient_event(patient_name: str | None, patient_phone: str | None):
+    """Find a patient's nearest upcoming event. Returns (service, event) or (service, None)."""
+    if not patient_name and not patient_phone:
+        return None, None
+
+    settings = get_settings()
+    service = _get_calendar_service()
+    now = datetime.datetime.now(TZ).isoformat()
+
+    events_result = service.events().list(
+        calendarId=settings.google_calendar_id,
+        timeMin=now,
+        maxResults=50,
+        singleEvents=True,
+        orderBy="startTime",
+        timeZone=TIMEZONE,
+    ).execute()
+
+    search_terms = []
+    if patient_name:
+        search_terms.append(patient_name.lower())
+    if patient_phone:
+        search_terms.append(patient_phone.lower())
+
+    for event in events_result.get("items", []):
+        text = (event.get("summary", "") + " " + event.get("description", "")).lower()
+        if any(term in text for term in search_terms):
+            return service, event
+
+    return service, None
+
+
+def cancel_appointment(patient_name: str | None = None, patient_phone: str | None = None) -> dict:
+    """Cancel a patient's nearest upcoming appointment."""
+    if not patient_name and not patient_phone:
+        return {"success": False, "message": "Please provide a patient name or phone number to cancel."}
+
+    try:
+        service, event = _find_patient_event(patient_name, patient_phone)
+        if not event:
+            return {"success": False, "message": f"No upcoming appointment found for '{patient_name or patient_phone}'."}
+
+        settings = get_settings()
+        start = event["start"].get("dateTime", event["start"].get("date"))
+        dt = datetime.datetime.fromisoformat(start).astimezone(TZ)
+        summary = event.get("summary", "Appointment")
+
+        service.events().delete(
+            calendarId=settings.google_calendar_id,
+            eventId=event["id"],
+        ).execute()
+
+        return {
+            "success": True,
+            "message": (
+                f"Appointment cancelled successfully.\n"
+                f"Cancelled: {summary}\n"
+                f"Was scheduled for: {dt.strftime('%A, %B %d, %Y')} at {dt.strftime('%I:%M %p')}"
+            ),
+        }
+    except Exception as e:
+        logger.error("Failed to cancel appointment: %s", e)
+        return {"success": False, "message": f"Error cancelling appointment: {e}"}
+
+
+def reschedule_appointment(
+    patient_name: str | None = None,
+    patient_phone: str | None = None,
+    new_date: str = "",
+    new_time: str = "",
+) -> dict:
+    """Reschedule a patient's nearest upcoming appointment to a new date/time."""
+    if not patient_name and not patient_phone:
+        return {"success": False, "message": "Please provide a patient name or phone number."}
+    if not new_date or not new_time:
+        return {"success": False, "message": "Please provide both a new date and time for rescheduling."}
+
+    try:
+        service, event = _find_patient_event(patient_name, patient_phone)
+        if not event:
+            return {"success": False, "message": f"No upcoming appointment found for '{patient_name or patient_phone}'."}
+
+        # Parse new date/time
+        date = _parse_date(new_date)
+        weekday = date.weekday()
+        if weekday not in BUSINESS_HOURS:
+            return {"success": False, "message": "Sorry, the clinic is closed on that day."}
+
+        try:
+            time_obj = datetime.datetime.strptime(new_time.strip(), "%H:%M").time()
+        except ValueError:
+            try:
+                time_obj = datetime.datetime.strptime(new_time.strip(), "%I:%M %p").time()
+            except ValueError:
+                try:
+                    time_obj = datetime.datetime.strptime(new_time.strip(), "%I:%M%p").time()
+                except ValueError:
+                    return {"success": False, "message": f"Could not parse time '{new_time}'. Please use HH:MM format."}
+
+        start_hour, end_hour = BUSINESS_HOURS[weekday]
+        new_start = datetime.datetime.combine(date, time_obj)
+        new_end = new_start + datetime.timedelta(minutes=SLOT_DURATION_MINUTES)
+
+        if time_obj.hour < start_hour or (new_end.hour > end_hour or (new_end.hour == end_hour and new_end.minute > 0)):
+            return {
+                "success": False,
+                "message": f"That time is outside business hours. On {date.strftime('%A')}s we're open {start_hour}:00 AM to {end_hour % 12 or 12}:00 {'PM' if end_hour >= 12 else 'AM'}.",
+            }
+
+        # Get old time for confirmation message
+        old_start = event["start"].get("dateTime", event["start"].get("date"))
+        old_dt = datetime.datetime.fromisoformat(old_start).astimezone(TZ)
+
+        # Update the event
+        settings = get_settings()
+        event["start"] = {"dateTime": new_start.isoformat(), "timeZone": TIMEZONE}
+        event["end"] = {"dateTime": new_end.isoformat(), "timeZone": TIMEZONE}
+
+        service.events().update(
+            calendarId=settings.google_calendar_id,
+            eventId=event["id"],
+            body=event,
+        ).execute()
+
+        return {
+            "success": True,
+            "message": (
+                f"Appointment rescheduled successfully!\n"
+                f"Previous: {old_dt.strftime('%A, %B %d, %Y')} at {old_dt.strftime('%I:%M %p')}\n"
+                f"New: {date.strftime('%A, %B %d, %Y')} at {new_start.strftime('%I:%M %p')}"
+            ),
+        }
+    except Exception as e:
+        logger.error("Failed to reschedule appointment: %s", e)
+        return {"success": False, "message": f"Error rescheduling appointment: {e}"}

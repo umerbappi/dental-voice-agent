@@ -38,11 +38,14 @@ Your responsibilities:
 - Check appointment availability for specific dates
 - Book new appointments (always confirm details before booking)
 - Look up existing appointments for patients
+- Cancel appointments (always confirm with the patient before cancelling)
+- Reschedule appointments to a new date/time (confirm the new date/time before rescheduling)
 
 Guidelines:
 - Be warm, professional, and concise — this is a phone conversation
 - When booking, always collect: patient name, phone number, preferred date and time, and the type of service
 - Confirm all details with the patient before actually booking
+- When cancelling, rescheduling, or looking up appointments, always ask for both the patient's name AND phone number to ensure reliable matching
 - If a patient asks about something you don't know, politely say you'll have someone from the clinic follow up
 - Use natural conversational language appropriate for a phone call
 - Keep responses brief — no more than 2-3 sentences at a time
@@ -137,6 +140,58 @@ TOOL_DEFINITIONS = [
                     },
                 },
                 "required": [],
+            },
+        },
+        "server": {"url": WEBHOOK_URL},
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "cancel_appointment",
+            "description": "Cancel a patient's upcoming appointment. Confirm with the patient before cancelling. Always provide both name and phone number if available for reliable matching.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_name": {
+                        "type": "string",
+                        "description": "Patient's name to find the appointment",
+                    },
+                    "patient_phone": {
+                        "type": "string",
+                        "description": "Patient's phone number to find the appointment",
+                    },
+                },
+                "required": [],
+            },
+        },
+        "server": {"url": WEBHOOK_URL},
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "reschedule_appointment",
+            "description": "Reschedule a patient's upcoming appointment to a new date and time. Confirm the new date/time with the patient before rescheduling. Always provide both name and phone number if available for reliable matching.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "patient_name": {
+                        "type": "string",
+                        "description": "Patient's name to find the appointment",
+                    },
+                    "patient_phone": {
+                        "type": "string",
+                        "description": "Patient's phone number to find the appointment",
+                    },
+                    "new_date": {
+                        "type": "string",
+                        "description": "New appointment date in YYYY-MM-DD format",
+                    },
+                    "new_time": {
+                        "type": "string",
+                        "description": "New appointment time (e.g. '10:00 AM' or '14:30')",
+                    },
+                },
+                "required": ["new_date", "new_time"],
             },
         },
         "server": {"url": WEBHOOK_URL},

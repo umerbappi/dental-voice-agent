@@ -1,6 +1,6 @@
 import logging
 
-from app.calendar_service import get_available_slots, book_appointment, check_appointment
+from app.calendar_service import get_available_slots, book_appointment, check_appointment, cancel_appointment, reschedule_appointment
 from app.clinic_data import get_clinic_info_text, get_services_text, get_dentist_info_text
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,22 @@ def handle_function_call(function_call: dict) -> str:
             result = check_appointment(
                 patient_name=params.get("patient_name"),
                 patient_phone=params.get("patient_phone"),
+            )
+            return result["message"]
+
+        elif name == "cancel_appointment":
+            result = cancel_appointment(
+                patient_name=params.get("patient_name"),
+                patient_phone=params.get("patient_phone"),
+            )
+            return result["message"]
+
+        elif name == "reschedule_appointment":
+            result = reschedule_appointment(
+                patient_name=params.get("patient_name"),
+                patient_phone=params.get("patient_phone"),
+                new_date=params.get("new_date", ""),
+                new_time=params.get("new_time", ""),
             )
             return result["message"]
 
